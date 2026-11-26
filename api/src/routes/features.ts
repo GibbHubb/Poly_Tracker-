@@ -29,7 +29,7 @@ export const featureInput = z.object({
       color: z.string().nullish(),
       notes: z.string().nullish(),
     })
-    .passthrough(),
+    .loose(), // zod 4's name for v3's .passthrough(): unknown keys are kept
 });
 
 interface GeoRow {

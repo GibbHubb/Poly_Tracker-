@@ -83,7 +83,7 @@ a deployment-wide bearer token (read tier optional, write tier required in produ
 
 - [x] Dependency scanning (SCA) runs in CI — PT43: `scripts/audit-gate.mjs` runs `npm audit` in `api/` and `web/` in `ci.yml` and fails on any high/critical not on the reviewed allowlist (`scripts/audit-allowlist.json`: reason, ticket, review-by date); `.github/dependabot.yml` proposes updates weekly
 - [x] Dependencies are pinned and updated on a defined cadence — pinned by `package-lock.json` in `api/` and `web/`, and MapLibre deliberately held at v3; the update cadence is part of PT43's scanning step
-- [ ] No known critical/high CVEs in production dependencies — measured 2026-11-21 after a non-breaking `npm audit fix`: api `zod` (high, fix is zod 4: PT43-fu1); web `jspdf` (10 high/critical, fix is jspdf 4: PT43-fu2), `maplibre-gl` (critical, Popup sanitizer the app does not use; fix is v6: PT43-fu3). Each allowlisted with its reason until 2027-02-28
+- [ ] No known critical/high CVEs in production dependencies — measured 2026-11-21 after a non-breaking `npm audit fix`: api `zod` (high), web `jspdf` (10 high/critical), `maplibre-gl` (critical, Popup sanitizer the app does not use). PT46 (2026-11-26) upgraded zod 4, jspdf 4 and web vitest 4 (dev-only tinypool) and removed their allowlist entries. Only `maplibre-gl` remains, allowlisted until 2027-02-28: its fix is v6, whose main chunk (1,093 kB) is over the 700 kB budget
 - [x] Third-party code is reviewed before adoption — every dependency added is named in its ticket's plan and reviewed with the diff
 
 ## Business logic

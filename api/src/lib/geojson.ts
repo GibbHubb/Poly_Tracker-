@@ -23,9 +23,10 @@ export type Geometry = z.infer<typeof geometrySchema>;
 // reports the same reasons per row.
 // ---------------------------------------------------------------------------
 
+// PT46 — zod 4's z.number() already refuses Infinity/NaN (`.finite()` is a deprecated no-op there).
 const position = z
-  .tuple([z.number().finite(), z.number().finite()])
-  .rest(z.number().finite())
+  .tuple([z.number(), z.number()])
+  .rest(z.number())
   .refine(([lng, lat]) => lng >= -180 && lng <= 180 && lat >= -90 && lat <= 90, {
     message: 'coordinates must be [longitude, latitude] within -180..180 and -90..90',
   });
@@ -168,7 +169,7 @@ export const polygonGeometry = z.object({
     .unknown()
     .superRefine((v, ctx) => {
       if (Array.isArray(v) && v.length > MAX_POLYGON_RINGS) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, message: tooManyRings });
+        ctx.addIssue({ code: 'custom', message: tooManyRings });
       }
     })
     .pipe(
@@ -186,10 +187,10 @@ export const polygonGeometry = z.object({
               if (r.length < 4) return; // already refused; nothing here can cross
               // PT45 — once per ring (this used to run in the ring refine and again for the area).
               if (ringSelfIntersects(r)) {
-                ctx.addIssue({ code: z.ZodIssueCode.custom, path: [i], message: 'a polygon outline must not cross itself' });
+                ctx.addIssue({ code: 'custom', path: [i], message: 'a polygon outline must not cross itself' });
               } else if (i === 0 && ringArea(r) <= 1e-12) {
                 // A crossing ring already has its reason; its area says nothing more.
-                ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'a polygon must enclose an area (its corners are in a line)' });
+                ctx.addIssue({ code: 'custom', message: 'a polygon must enclose an area (its corners are in a line)' });
               }
             });
           }),
@@ -216,7 +217,7 @@ export const importFeatureSchema = z.object({
   geometry: z
     .object({ type: z.string(), coordinates: z.any() })
     .nullable(),
-  properties: z.record(z.unknown()).nullish(),
+  properties: z.record(z.string(), z.unknown()).nullish(),
 });
 
 export const featureCollectionSchema = z.object({
@@ -279,7 +280,7 @@ export const bboxSchema = z
     const parts = raw.split(',').map((p) => Number(p.trim()));
     if (parts.length !== 4 || parts.some((n) => !Number.isFinite(n))) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: 'bbox must be "west,south,east,north" — four finite numbers',
       });
       return z.NEVER;
@@ -287,7 +288,7 @@ export const bboxSchema = z
     const [west, south, east, north] = parts as [number, number, number, number];
     if (west >= east || south >= north) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: 'bbox must have west < east and south < north',
       });
       return z.NEVER;

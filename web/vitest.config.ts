@@ -17,11 +17,20 @@ export default defineConfig({
       // 67.22 / 57.89 by PT41's circle-mode tests. The low line figure is honest:
       // mapStyle, exportPdf, circleMode, tileCache and downscale need WebGL, a
       // canvas or Cache Storage and are verified in a browser, not here.
+      //
+      // PT46 — vitest 3 → 4 changed how v8 coverage is COUNTED (AST-aware
+      // remapping; branches and functions in files no test loads now count as
+      // uncovered). Same source, same 184 tests, measured on 2026-11-25:
+      //   vitest 3: 69.53 / 88.39 / 69.87 / 69.53  (1897 stmts, 517 branches, 156 fns)
+      //   vitest 4: 68.37 / 69.15 / 61.66 / 68.03  (1094 stmts, 616 branches, 240 fns)
+      // So the branch and function floors are re-based on the new instrument
+      // (rounded down), not lowered because coverage fell; lines and
+      // statements go up. Same rule from here: only ever raise them.
       thresholds: {
-        lines: 57,
-        statements: 57,
-        branches: 85,
-        functions: 67,
+        lines: 68,
+        statements: 68,
+        branches: 69,
+        functions: 61,
       },
     },
   },

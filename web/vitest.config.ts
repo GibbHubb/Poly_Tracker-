@@ -18,14 +18,17 @@ export default defineConfig({
       // mapStyle, exportPdf, circleMode, tileCache and downscale need WebGL, a
       // canvas or Cache Storage and are verified in a browser, not here.
       //
-      // PT46 — vitest 3 → 4 changed how v8 coverage is COUNTED (AST-aware
-      // remapping; branches and functions in files no test loads now count as
-      // uncovered). Same source, same 184 tests, measured on 2026-11-25:
-      //   vitest 3: 69.53 / 88.39 / 69.87 / 69.53  (1897 stmts, 517 branches, 156 fns)
-      //   vitest 4: 68.37 / 69.15 / 61.66 / 68.03  (1094 stmts, 616 branches, 240 fns)
-      // So the branch and function floors are re-based on the new instrument
-      // (rounded down), not lowered because coverage fell; lines and
-      // statements go up. Same rule from here: only ever raise them.
+      // PT46 — vitest 3 → 4 changed how v8 coverage is COUNTED: v4's AST-aware
+      // remapping changes the denominators themselves (statements 1897 → 1094,
+      // branches 517 → 616, functions 156 → 240) over the same `include`.
+      // Same source, same 184 tests, measured on 2026-11-25
+      // (statements / branches / functions / lines):
+      //   vitest 3: 69.53 / 88.39 / 69.87 / 69.53
+      //   vitest 4: 68.37 / 69.15 / 61.66 / 68.03
+      // So all four floors are re-based on the new instrument (rounded down),
+      // not lowered because coverage fell. Against v3's figures every metric
+      // reads lower; lines and statements are only higher than the old 57
+      // floor. Same rule from here: only ever raise them.
       thresholds: {
         lines: 68,
         statements: 68,

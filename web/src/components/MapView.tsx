@@ -9,9 +9,11 @@ import {
   AUSTRALIA_CENTER,
   AUSTRALIA_ZOOM,
   DRAW_STYLES,
-  basemapConfig,
-  satelliteStyle,
+  SATELLITE_LAYER,
+  baseStyle,
+  satelliteSource,
 } from '../lib/mapStyle';
+import { BasemapHealth, type TileLike } from '../lib/basemapHealth';
 import { CircleMode } from '../lib/circleMode';
 import { OfflineAreas } from './OfflineAreas';
 import { toSource } from '../lib/geo';
@@ -92,6 +94,8 @@ export function MapView({
   const [offlineOpen, setOfflineOpen] = useState(false);
   // PT34 — the control containers our own buttons portal into (set once the controls are added).
   const [slots, setSlots] = useState<{ tools: HTMLElement; compass: HTMLElement } | null>(null);
+  // PT51 — no satellite tile has arrived (all failed, or none within the stall window).
+  const [basemapDown, setBasemapDown] = useState(false);
   // Mirror drawingShape into a ref so the (init-once) draw.render handler can
   // tell a circle from a polygon without re-binding.
   const drawingShapeRef = useRef<'line' | 'polygon' | 'circle' | null>(null);
@@ -112,7 +116,9 @@ export function MapView({
 
     const map = new maplibregl.Map({
       container: containerRef.current,
-      style: satelliteStyle(useAppStore.getState().basemap),
+      // PT51 — no imagery here: `load` must not wait on tiles (see baseStyle).
+      // The basemap effect below adds it once the map is ready.
+      style: baseStyle(),
       center: AUSTRALIA_CENTER,
       zoom: AUSTRALIA_ZOOM,
       attributionControl: false,
@@ -163,7 +169,21 @@ export function MapView({
     // Add Draw + saved-feature layers only after the style has loaded —
     // mapbox-gl-draw injects sources/layers in onAdd and throws if added
     // before the style is ready, which leaves the buttons inert.
+    // PT51 — `load` waits for every tile of every source to settle, which is
+    // why the initial style has no imagery: with only the (local) GeoJSON
+    // sources, it fires as soon as the style is usable. Not `idle` (same wait),
+    // not `error` (never fired for a 404 or a stall), not `styledata` alone
+    // (Draw waits on `map.loaded()` itself, so its buttons would be inert).
     map.on('load', () => {
+      // PT51 — Draw FIRST, while `map.loaded()` is still true. Its onAdd only
+      // wires its layers and map listeners when `map.loaded()` holds, else it
+      // polls for it; every addSource below makes `loaded()` false until the
+      // next frame, and once the imagery is added a stalled tile keeps it false
+      // forever, so a late Draw stayed painted but dead. Its layers are raised
+      // back above the saved ones at the end of this handler.
+      // MapboxDraw targets mapbox-gl typings; MapLibre is API-compatible.
+      map.addControl(draw as unknown as maplibregl.IControl, 'top-left');
+
       map.addSource('saved-paddocks', { type: 'geojson', data: EMPTY });
       map.addSource('saved-polyruns', { type: 'geojson', data: EMPTY });
       // PT32 — the two point sources cluster below paddock zoom (lib/clusters.ts).
@@ -369,8 +389,10 @@ export function MapView({
         map.getCanvas().style.cursor = '';
       });
 
-      // MapboxDraw targets mapbox-gl typings; MapLibre is API-compatible.
-      map.addControl(draw as unknown as maplibregl.IControl, 'top-left');
+      // PT51 — Draw's layers (added first, above) go back on top of the saved ones.
+      for (const layer of map.getStyle().layers) {
+        if (layer.id.startsWith('gl-draw-')) map.moveLayer(layer.id);
+      }
       // PT34 — circle + offline join the top-left stack under Draw; the compass
       // joins the top-right stack under zoom/geolocate.
       const tools = new PortalControl('maplibregl-ctrl maplibregl-ctrl-group');
@@ -526,26 +548,38 @@ export function MapView({
 
   // Swap the basemap provider in place (tileSize differs, so re-create the
   // source + layer) keeping it beneath the saved-feature layers and Draw.
+  // PT51 — this is also where the imagery is first added (the map is created
+  // without it), and where its health is watched for the "unavailable" notice.
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !ready) return;
-    const c = basemapConfig(basemap);
     if (map.getLayer('satellite')) map.removeLayer('satellite');
     if (map.getSource('satellite')) map.removeSource('satellite');
-    map.addSource('satellite', {
-      type: 'raster',
-      tiles: c.tiles,
-      tileSize: c.tileSize,
-      maxzoom: c.maxzoom,
-      attribution: c.attribution,
-    });
+
+    const health = new BasemapHealth(performance.now());
+    const check = () => setBasemapDown(health.status(performance.now()) === 'unavailable');
+    const onTile = (e: maplibregl.MapSourceDataEvent) => {
+      if (e.sourceId !== 'satellite') return;
+      health.track(e.tile as TileLike | undefined);
+      check();
+    };
+    setBasemapDown(false);
+    map.on('sourcedataloading', onTile);
+    map.on('sourcedata', onTile);
+    // 404s fire no event and stalled requests never finish, so poll as well.
+    const timer = window.setInterval(check, 1000);
+
+    map.addSource('satellite', satelliteSource(basemap));
     const firstSaved = map.getLayer('saved-paddocks-fill')
       ? 'saved-paddocks-fill'
       : undefined;
-    map.addLayer(
-      { id: 'satellite', type: 'raster', source: 'satellite', maxzoom: 24 },
-      firstSaved,
-    );
+    map.addLayer(SATELLITE_LAYER, firstSaved);
+
+    return () => {
+      window.clearInterval(timer);
+      map.off('sourcedataloading', onTile);
+      map.off('sourcedata', onTile);
+    };
   }, [ready, basemap]);
 
   const finishDrawing = () => {
@@ -636,6 +670,17 @@ export function MapView({
           </button>,
           slots.compass,
         )}
+      {basemapDown && (
+        <div
+          role="status"
+          data-testid="basemap-unavailable"
+          className="pointer-events-none absolute left-1/2 z-10 max-w-[calc(100%-7rem)] -translate-x-1/2 rounded-lg bg-amber-900/90 px-3 py-1.5 text-center text-xs text-amber-100 shadow-lg"
+          style={{ top: 'var(--pt-toolbar-h, 56px)' }}
+        >
+          Satellite imagery unavailable. Your paddocks, runs and points still work; try another source under
+          Imagery.
+        </div>
+      )}
       {drawingShape && (
         <div className="absolute bottom-6 left-1/2 z-20 flex -translate-x-1/2 items-center gap-3 rounded-lg bg-slate-900/95 px-4 py-2 text-sm text-slate-100 shadow-xl max-md:bottom-16 max-md:w-[calc(100%-1.5rem)] max-md:flex-wrap max-md:gap-2 max-md:px-3">
           <span>{hint}</span>

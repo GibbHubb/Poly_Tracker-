@@ -1,4 +1,8 @@
-import type { StyleSpecification } from 'maplibre-gl';
+import type {
+  RasterLayerSpecification,
+  RasterSourceSpecification,
+  StyleSpecification,
+} from 'maplibre-gl';
 
 const MAPBOX_TOKEN = import.meta.env.VITE_MAPBOX_TOKEN || '';
 
@@ -60,16 +64,50 @@ export function basemapConfig(provider: BasemapProvider): BasemapConfig {
 }
 
 /**
- * MapLibre style backed by Mapbox satellite raster tiles (Maxar imagery) at
- * retina @2x. Esri's free imagery was tried but returns "no data" over remote
- * AU; Mapbox at least has coverage everywhere and over-zooms (upscales)
- * gracefully instead of going blank. `maxzoom` on the source lets MapLibre
- * keep zooming past the native tile depth at paddock scale.
+ * The `satellite` raster source for a provider: Mapbox satellite (Maxar) at
+ * retina @2x by default. Esri's free imagery was tried but returns "no data"
+ * over remote AU; Mapbox at least has coverage everywhere and over-zooms
+ * (upscales) gracefully instead of going blank. `maxzoom` on the source lets
+ * MapLibre keep zooming past the native tile depth at paddock scale.
  */
-export function satelliteStyle(
+export function satelliteSource(
   provider: BasemapProvider = 'mapbox',
-): StyleSpecification {
+): RasterSourceSpecification {
   const c = basemapConfig(provider);
+  return {
+    type: 'raster',
+    tiles: c.tiles,
+    tileSize: c.tileSize,
+    maxzoom: c.maxzoom,
+    attribution: c.attribution,
+  };
+}
+
+export const SATELLITE_LAYER: RasterLayerSpecification = {
+  id: 'satellite',
+  type: 'raster',
+  source: 'satellite',
+  maxzoom: 24,
+};
+
+/**
+ * PT51 — the style the map is CREATED with: glyphs, and nothing that touches
+ * the network. The imagery is added afterwards (MapView's basemap effect).
+ *
+ * MapLibre fires `load` (and `idle`) only once every tile of every source has
+ * settled, and it has no per-tile timeout. With the imagery in the initial
+ * style, one tile request that never answers (a stalled link in a paddock, a
+ * proxy holding the socket) meant `load` never fired. So did a basemap that
+ * 404s: MapLibre swallows a tile 404 without requesting a frame, and `load` is
+ * only checked inside a frame, so once the last tile had failed nothing ever
+ * looked again. Either way Draw and every saved overlay, which mount on
+ * `load`, never appeared. mapbox-gl-draw also waits on
+ * `map.loaded()` itself before it wires its layers and listeners, so mounting
+ * on an earlier event alone gives buttons that do nothing. With no network
+ * source in here, `load` means "the style is usable", and imagery health is
+ * reported separately (lib/basemapHealth.ts).
+ */
+export function baseStyle(): StyleSpecification {
   return {
     version: 8,
     // Glyphs are required for any symbol `text-field` (PT8 labels).
@@ -88,18 +126,8 @@ export function satelliteStyle(
     // characters outside those blocks would request a range that isn't there
     // and lose its label — add the range to public/fonts if that ever happens.
     glyphs: `${import.meta.env.BASE_URL}fonts/{fontstack}/{range}.pbf`,
-    sources: {
-      satellite: {
-        type: 'raster',
-        tiles: c.tiles,
-        tileSize: c.tileSize,
-        maxzoom: c.maxzoom,
-        attribution: c.attribution,
-      },
-    },
-    layers: [
-      { id: 'satellite', type: 'raster', source: 'satellite', maxzoom: 24 },
-    ],
+    sources: {},
+    layers: [],
   };
 }
 

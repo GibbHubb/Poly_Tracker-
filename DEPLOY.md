@@ -20,7 +20,7 @@ problem.
 
 | File | What it does |
 |---|---|
-| `vercel.json` | static build from `web/`, `/api/*` → the function, SPA fallback for everything else, `no-cache` on `sw.js`, and (PT43) the SPA's security headers — CSP, nosniff, `X-Frame-Options: DENY`, Referrer-Policy — on every non-`/api` path. A new external host (tiles, a fetch) must be added to its CSP; `web/src/lib/csp.test.ts` fails until it is |
+| `vercel.json` | static build from `web/`, `/api/*` → the function, SPA fallback for everything else, `no-cache` on `sw.js`, and (PT43) the SPA's security headers — CSP, nosniff, `X-Frame-Options: DENY`, Referrer-Policy — on every non-`/api` path. A new external host (tiles, a fetch) must be added to its CSP; `web/src/lib/csp.test.ts` fails until it is. The self-hosted `web/nginx.prod.conf` sends the same headers (PT48); `web/src/lib/nginxHeaders.test.ts` fails until both match |
 | `api/src/vercel.ts` | re-exports the Express `app` as the function handler. It lives inside `src/` because `tsconfig` sets `rootDir=src` |
 | `api/src/db.ts` | caps the pool at 1 when `VERCEL` is set — a serverless deploy runs many short-lived instances against one Postgres, and a default pool of 10 per instance multiplies into connection exhaustion |
 
@@ -155,6 +155,10 @@ branch-scoped environment variable so only that branch is affected.
   env as the API) lists them; `--apply` removes those older than 24 h. It refuses
   to apply when `photos` is empty but the bucket is not (the wrong-database
   shape) unless `--allow-empty-table`. Not scheduled: run it by hand.
+- **Photo backups (PT47).** The `poly` dump holds `photos` rows, not bytes. `api/scripts/backup-photos.ts`
+  (read-only, resumable, checked against `photos`) and `restore-photos.ts` (throwaway bucket, never overwrites),
+  plus the weekly encrypted `Backup` workflow and the four repository secrets it needs, are in
+  [`docs/security/operations.md`](docs/security/operations.md) §1.6 to §1.8.
 - **The basemap does not fall back.** With `VITE_MAPBOX_TOKEN` unset the app
   still asks Mapbox with an empty `access_token` and the map goes blank — Esri
   is a provider you *choose* in the layer switcher, not an automatic fallback

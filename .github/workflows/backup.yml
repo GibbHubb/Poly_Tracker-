@@ -79,7 +79,7 @@ jobs:
           BACKUP_PG_DUMP: docker
         run: |
           echo "STAMP=$(date -u +%Y-%m-%dT%H%MZ)" >> "$GITHUB_ENV"
-          scripts/backup_poly_schema.sh out
+          bash scripts/backup_poly_schema.sh out
 
       - name: Back up the photo bytes
         working-directory: api

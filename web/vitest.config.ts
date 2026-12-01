@@ -29,11 +29,18 @@ export default defineConfig({
       // not lowered because coverage fell. Against v3's figures every metric
       // reads lower; lines and statements are only higher than the old 57
       // floor. Same rule from here: only ever raise them.
+      //
+      // PT52 — behavioural tests for api, sync, mapStyle, downscale and
+      // exportPdf (jspdf run for real under jsdom). Measured on 2026-12-01 over
+      // origin/main f136d9e (statements / branches / functions / lines):
+      //   before: 69.36 / 70.28 / 62.70 / 69.02
+      //   after:  86.28 / 82.86 / 80.73 / 87.67
+      // Floors sit about 1 point under the new figures.
       thresholds: {
-        lines: 68,
-        statements: 68,
-        branches: 69,
-        functions: 61,
+        lines: 86,
+        statements: 85,
+        branches: 81,
+        functions: 79,
       },
     },
   },

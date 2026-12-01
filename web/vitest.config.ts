@@ -35,11 +35,13 @@ export default defineConfig({
       // origin/main f136d9e (statements / branches / functions / lines):
       //   before: 69.36 / 70.28 / 62.70 / 69.02
       //   after:  86.28 / 82.86 / 80.73 / 87.67
-      // Floors sit about 1 point under the new figures.
+      // Floors sit about 1 point under the new figures. With the PDF list
+      // overflow tests (PT52 review): 86.69 / 83.17 / 80.89 / 87.98, so
+      // branches went 81 → 82.
       thresholds: {
         lines: 86,
         statements: 85,
-        branches: 81,
+        branches: 82,
         functions: 79,
       },
     },

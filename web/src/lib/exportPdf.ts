@@ -162,6 +162,13 @@ export async function exportFarmPdf({
     x = margin;
     y = listTop;
   };
+  /** Cut a label to `maxW` mm at the current font size, ending in "...". */
+  const fit = (label: string, maxW: number) => {
+    if (doc.getTextWidth(label) <= maxW) return label;
+    let s = label;
+    while (s.length > 0 && doc.getTextWidth(`${s}...`) > maxW) s = s.slice(0, -1);
+    return `${s.trimEnd()}...`;
+  };
   const line = (
     label: string,
     color: string | undefined,
@@ -174,12 +181,15 @@ export async function exportFarmPdf({
       doc.circle(x + indent + 1.5, y - 1.5, 1.5, 'F');
     }
     doc.setTextColor(15, 23, 42);
-    doc.text(label, x + indent + (color ? 5 : 0), y);
+    // A long name must not run into the next column (or off the page).
+    const textX = x + indent + (color ? 5 : 0);
+    doc.text(fit(label, x + colW - textX), textX, y);
     y += 6;
   };
-  const heading = (t: string) => {
-    // Keep the heading with its first entry (2 mm above, 6 mm to the entry).
-    room(8);
+  const heading = (t: string, entries: number) => {
+    // Keep the heading with its first entry (2 mm above, 6 mm to the entry);
+    // an empty section only needs room for the heading itself.
+    room(entries > 0 ? 8 : 2);
     y += 2;
     doc.setFontSize(12);
     doc.setTextColor(13, 118, 110);
@@ -189,7 +199,7 @@ export async function exportFarmPdf({
   };
 
   doc.setFontSize(9);
-  heading(`Paddocks (${paddocks.features.length})`);
+  heading(`Paddocks (${paddocks.features.length})`, paddocks.features.length);
   for (const f of paddocks.features) {
     const area = formatArea(f.properties.area_m2);
     line(
@@ -197,7 +207,7 @@ export async function exportFarmPdf({
       typeof f.properties.color === 'string' ? f.properties.color : '#22d3ee',
     );
   }
-  heading(`Poly runs (${polyRuns.features.length})`);
+  heading(`Poly runs (${polyRuns.features.length})`, polyRuns.features.length);
   for (const f of polyRuns.features) {
     const len = formatLength(f.properties.length_m);
     line(
@@ -205,7 +215,7 @@ export async function exportFarmPdf({
       typeof f.properties.color === 'string' ? f.properties.color : '#f97316',
     );
   }
-  heading(`Points (${features.features.length})`);
+  heading(`Points (${features.features.length})`, features.features.length);
   for (const f of features.features) {
     const type = String(f.properties.type ?? 'other');
     line(

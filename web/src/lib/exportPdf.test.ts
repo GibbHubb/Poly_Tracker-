@@ -270,19 +270,96 @@ describe('exportFarmPdf', () => {
       }
     });
 
-    it('titles the continuation page and keeps a heading with its first entry', async () => {
+    it('titles the continuation page', async () => {
       await run({ paddocks, polyRuns, features: points });
       const page2 = rec.text.filter((t) => t.page === 2).map((t) => t.s);
       expect(page2[0]).toBe('Gibson Downs (continued)');
-      for (const h of ['Poly runs (12)', 'Points (12)']) {
-        const i = rec.text.findIndex((t) => t.s === h);
-        if (i >= 0) expect(rec.text[i + 1]!.page).toBe(rec.text[i]!.page);
-      }
+    });
+
+    it('a heading that would sit within 8 mm of the bottom moves with its first entry', async () => {
+      // 41 paddock rows leave y at 280 mm: without the keep-together check the
+      // "Poly runs" heading lands at 282 (page 1) and its first run on page 2.
+      await run({ paddocks: fc(paddocks.features.slice(0, 41)), polyRuns, features: points });
+      const i = rec.text.findIndex((t) => t.s === 'Poly runs (12)');
+      expect(i).toBeGreaterThanOrEqual(0);
+      const [h, first] = [rec.text[i]!, rec.text[i + 1]!];
+      expect(first.s).toBe('Run 1  ·  300 m');
+      expect(first.page).toBe(h.page);
+      expect(first.x - 5).toBe(h.x); // same column (entry text sits after its swatch)
+      expect(first.y).toBeGreaterThan(h.y);
+      expect(h.page).toBe(2);
+    });
+
+    it('an empty section heading needs no room for an entry, so it stays at the foot of the page', async () => {
+      await run({ paddocks: fc(paddocks.features.slice(0, 41)), polyRuns: fc([]), features: fc([feat({ name: 'Tap', type: 'tap' })]) });
+      const empty = rec.text.find((t) => t.s === 'Poly runs (0)')!;
+      expect([empty.page, empty.y]).toEqual([1, 282]);
+      const pts = rec.text.findIndex((t) => t.s === 'Points (1)');
+      expect(rec.text[pts]!.page).toBe(2);
+      expect(rec.text[pts + 1]).toMatchObject({ s: 'Tap  ·  tap', page: 2 });
     });
 
     it('a list that fits (34 entries) stays on one page', async () => {
       const { doc } = await run({ paddocks: fc(paddocks.features.slice(0, 10)), polyRuns, features: points });
       expect(doc.getNumberOfPages()).toBe(1);
     });
+  });
+
+  describe('a list several pages long (250 entries)', () => {
+    const big = {
+      paddocks: fc(Array.from({ length: 230 }, (_, i) => feat({ name: `P${i + 1}`, area_m2: 5000 }))),
+      polyRuns: fc(Array.from({ length: 10 }, (_, i) => feat({ name: `R${i + 1}`, length_m: 50 }))),
+      features: fc(Array.from({ length: 10 }, (_, i) => feat({ name: `T${i + 1}`, type: 'tank' }))),
+    };
+    const isHeading = (s: string) => /^(Paddocks|Poly runs|Points) \(\d+\)$/.test(s);
+    /** The list texts (not the page titles, date or compass), with their column x. */
+    const listTexts = () =>
+      rec.text
+        .filter((t) => isHeading(t.s) || /^(P|R|T)\d+  /.test(t.s))
+        .map((t) => ({ ...t, col: isHeading(t.s) ? t.x : t.x - 5 }));
+
+    it('fills page 2 column by column and runs onto a third page', async () => {
+      const { doc, pdf } = await run(big);
+      expect(doc.getNumberOfPages()).toBe(3);
+      expect(pageCount(pdf)).toBe(3);
+      const later = listTexts().filter((t) => t.page > 1);
+      expect(new Set(later.map((t) => t.col))).toEqual(new Set([10, 94, 178, 262]));
+      // Page 1 keeps the single right-hand column beside the map.
+      expect(new Set(listTexts().filter((t) => t.page === 1).map((t) => t.col))).toEqual(new Set([332]));
+    });
+
+    it('prints every entry exactly once, and no two overlap', async () => {
+      await run(big);
+      const drawn = rec.text.map((t) => t.s);
+      for (let i = 1; i <= 230; i++) expect(drawn.filter((s) => s === `P${i}  ·  5000 m²`)).toHaveLength(1);
+      for (let i = 1; i <= 10; i++) {
+        expect(drawn.filter((s) => s === `R${i}  ·  50 m`)).toHaveLength(1);
+        expect(drawn.filter((s) => s === `T${i}  ·  tank`)).toHaveLength(1);
+      }
+      const byColumn = new Map<string, number[]>();
+      for (const t of listTexts()) {
+        const k = `${t.page}:${t.col}`;
+        byColumn.set(k, [...(byColumn.get(k) ?? []), t.y]);
+      }
+      for (const [k, ys] of byColumn) {
+        const sorted = [...ys].sort((a, b) => a - b);
+        for (let j = 1; j < sorted.length; j++) expect(sorted[j]! - sorted[j - 1]!, k).toBeGreaterThanOrEqual(6);
+        expect(sorted.at(-1)!, k).toBeLessThanOrEqual(287);
+      }
+    });
+  });
+
+  it('a long name is cut to its 78 mm column with "..." instead of running into the next', async () => {
+    const long = 'North-east lucerne flat beside the old Gibson homestead dam and the creek crossing';
+    const { doc } = await run({ paddocks: fc([feat({ name: long, area_m2: 250000 }), feat({ name: 'Short', area_m2: 1 })]) });
+    const t = rec.text.find((x) => x.s.startsWith('North-east'))!;
+    expect(t.s).not.toBe(`${long}  ·  25.00 ha`);
+    expect(t.s.endsWith('...')).toBe(true);
+    expect(long.startsWith(t.s.slice(0, -3))).toBe(true);
+    doc.setFontSize(9);
+    // Column 332..410 mm, text starts after the 5 mm swatch.
+    expect(t.x + doc.getTextWidth(t.s)).toBeLessThanOrEqual(332 + 78);
+    expect(t.x + doc.getTextWidth(`${long}  ·  25.00 ha`)).toBeGreaterThan(332 + 78);
+    expect(rec.text.some((x) => x.s === 'Short  ·  1 m²')).toBe(true); // short labels untouched
   });
 });

@@ -134,14 +134,40 @@ export async function exportFarmPdf({
   drawCompass(doc, boxX + w - 14, boxY + h - 14, 9, map.getBearing());
 
   // Right column: counts + per-feature list with colour swatches.
+  //
+  // PT52 — the list used to stop at the bottom margin without a word: past
+  // ~43 rows every later entry was dropped, and the headings after it were
+  // drawn below the page. It now flows on: into more columns on continuation
+  // pages, then onto new pages, so every entry is printed once.
+  const listTop = 26;
+  const bottom = pageH - margin;
+  const colGap = 6;
+  let page = 1;
   let x = pageW - margin - colW;
-  let y = 26;
+  let y = listTop;
+  /** Make sure `need` mm below the current baseline still fits; else move on. */
+  const room = (need: number) => {
+    if (y + need <= bottom) return;
+    if (page > 1 && x + colGap + colW * 2 <= pageW - margin) {
+      x += colW + colGap;
+      y = listTop;
+      return;
+    }
+    doc.addPage();
+    page += 1;
+    doc.setFontSize(14);
+    doc.setTextColor(15, 23, 42);
+    doc.text(`${farm?.name ?? 'Farm map'} (continued)`, margin, 16);
+    doc.setFontSize(9);
+    x = margin;
+    y = listTop;
+  };
   const line = (
     label: string,
     color: string | undefined,
     indent = 0,
   ) => {
-    if (y > pageH - margin) return;
+    room(0);
     if (color) {
       const [r, g, b] = hexToRgb(color);
       doc.setFillColor(r, g, b);
@@ -152,6 +178,8 @@ export async function exportFarmPdf({
     y += 6;
   };
   const heading = (t: string) => {
+    // Keep the heading with its first entry (2 mm above, 6 mm to the entry).
+    room(8);
     y += 2;
     doc.setFontSize(12);
     doc.setTextColor(13, 118, 110);

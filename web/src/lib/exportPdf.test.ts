@@ -26,6 +26,8 @@ const rec = vi.hoisted(() => ({
   captured: null as Captured | null,
   addImage: [] as unknown[][],
   fills: [] as unknown[][],
+  /** Every text drawn: label, x/y in mm, and the page it went on. */
+  text: [] as { s: string; x: number; y: number; page: number }[],
 }));
 
 vi.mock('jspdf', async (importOriginal) => {
@@ -42,6 +44,11 @@ vi.mock('jspdf', async (importOriginal) => {
       rec.fills.push(a);
       return (setFillColor as (...x: unknown[]) => jsPDF)(...a);
     }) as typeof doc.setFillColor;
+    const text = doc.text.bind(doc);
+    doc.text = ((s: string, x: number, y: number, ...rest: unknown[]) => {
+      rec.text.push({ s, x, y, page: doc.getCurrentPageInfo().pageNumber });
+      return (text as (...x: unknown[]) => jsPDF)(s, x, y, ...rest);
+    }) as typeof doc.text;
     doc.save = ((filename?: string) => {
       // Uncompressed by default, so the content streams are readable as latin1.
       const bytes = new Uint8Array(doc.output('arraybuffer'));
@@ -82,6 +89,7 @@ beforeEach(() => {
   rec.captured = null;
   rec.addImage = [];
   rec.fills = [];
+  rec.text = [];
 });
 
 afterEach(() => {
@@ -231,5 +239,50 @@ describe('exportFarmPdf', () => {
     await vi.advanceTimersByTimeAsync(1);
     await done;
     expect(rec.captured?.filename).toBe('Gibson_Downs_map.pdf');
+  });
+
+  // PT52 regression: the list used to stop at the bottom of page 1 without a
+  // word. Past ~43 rows every later paddock, and every poly run and point
+  // after it, was missing, and the next headings were drawn below the page.
+  describe('a feature list longer than one page', () => {
+    const paddocks = fc(Array.from({ length: 60 }, (_, i) => feat({ name: `Paddock ${i + 1}`, area_m2: 20000 })));
+    const polyRuns = fc(Array.from({ length: 12 }, (_, i) => feat({ name: `Run ${i + 1}`, length_m: 300 })));
+    const points = fc(Array.from({ length: 12 }, (_, i) => feat({ name: `Trough ${i + 1}`, type: 'trough' })));
+
+    it('continues onto further pages and lists every entry exactly once', async () => {
+      const { doc, pdf } = await run({ paddocks, polyRuns, features: points });
+      expect(doc.getNumberOfPages()).toBe(2);
+      expect(pageCount(pdf)).toBe(2);
+      const drawn = rec.text.map((t) => t.s);
+      for (let i = 1; i <= 60; i++) expect(drawn.filter((s) => s === `Paddock ${i}  ·  2.00 ha`)).toHaveLength(1);
+      for (let i = 1; i <= 12; i++) {
+        expect(drawn.filter((s) => s === `Run ${i}  ·  300 m`)).toHaveLength(1);
+        expect(drawn.filter((s) => s === `Trough ${i}  ·  trough`)).toHaveLength(1);
+      }
+      expect(drawn).toEqual(expect.arrayContaining(['Paddocks (60)', 'Poly runs (12)', 'Points (12)']));
+    });
+
+    it('draws nothing below the bottom margin or off the right edge', async () => {
+      await run({ paddocks, polyRuns, features: points });
+      for (const t of rec.text) {
+        expect(t.y, t.s).toBeLessThanOrEqual(297 - 10);
+        expect(t.x, t.s).toBeLessThanOrEqual(420 - 10);
+      }
+    });
+
+    it('titles the continuation page and keeps a heading with its first entry', async () => {
+      await run({ paddocks, polyRuns, features: points });
+      const page2 = rec.text.filter((t) => t.page === 2).map((t) => t.s);
+      expect(page2[0]).toBe('Gibson Downs (continued)');
+      for (const h of ['Poly runs (12)', 'Points (12)']) {
+        const i = rec.text.findIndex((t) => t.s === h);
+        if (i >= 0) expect(rec.text[i + 1]!.page).toBe(rec.text[i]!.page);
+      }
+    });
+
+    it('a list that fits (34 entries) stays on one page', async () => {
+      const { doc } = await run({ paddocks: fc(paddocks.features.slice(0, 10)), polyRuns, features: points });
+      expect(doc.getNumberOfPages()).toBe(1);
+    });
   });
 });

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import maplibregl from 'maplibre-gl';
+// PT46 — MapLibre 6 is ESM-only with named exports; there is no default export.
+import * as maplibregl from 'maplibre-gl';
 import MapboxDraw, { type DrawCustomMode } from '@mapbox/mapbox-gl-draw';
-import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-csp-worker.js?url';
+import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import '@mapbox/mapbox-gl-draw/dist/mapbox-gl-draw.css';
 import {
@@ -35,12 +36,23 @@ interface MapViewProps {
   onReady?: (map: maplibregl.Map) => void;
 }
 
-// PT32 — `maplibre-gl` resolves to the CSP build (vite.config.ts), which
-// loads its worker from a same-origin file instead of a blob. The file is a
-// hashed asset, so the service worker precaches it like any other script.
-maplibregl.workerUrl = maplibreWorkerUrl;
+// PT32 — MapLibre's worker loads from a same-origin file instead of a blob.
+// The file is a hashed asset, so the service worker precaches it like any
+// other script. PT46 — v6 ships the worker as its own module
+// (maplibre-gl-worker.mjs) and finds it next to its own import.meta.url by
+// default, which a bundle breaks; v4+ set it with setWorkerUrl().
+maplibregl.setWorkerUrl(maplibreWorkerUrl);
 
 const EMPTY = { type: 'FeatureCollection' as const, features: [] };
+
+/**
+ * PT46 — MapLibre 6 types `map.on` to its own event names only. mapbox-gl-draw
+ * fires `draw.*` on the map at runtime (`map.fire('draw.create', {...})`),
+ * which Evented still dispatches to string listeners; this only widens the type.
+ */
+function onDraw<E>(map: maplibregl.Map, type: `draw.${string}`, listener: (e: E) => void): void {
+  (map as unknown as { on(type: string, listener: (e: E) => void): unknown }).on(type, listener);
+}
 
 /**
  * PT34 — an empty MapLibre control that React renders into through a portal, so
@@ -96,6 +108,8 @@ export function MapView({
   const [slots, setSlots] = useState<{ tools: HTMLElement; compass: HTMLElement } | null>(null);
   // PT51 — no satellite tile has arrived (all failed, or none within the stall window).
   const [basemapDown, setBasemapDown] = useState(false);
+  // PT50 — bumped when MapLibre has rebuilt its style after a lost WebGL context.
+  const [glEpoch, setGlEpoch] = useState(0);
   // Mirror drawingShape into a ref so the (init-once) draw.render handler can
   // tell a circle from a polygon without re-binding.
   const drawingShapeRef = useRef<'line' | 'polygon' | 'circle' | null>(null);
@@ -123,9 +137,20 @@ export function MapView({
       zoom: AUSTRALIA_ZOOM,
       attributionControl: false,
       // Required so the WebGL canvas can be read back for PDF/PNG export.
-      preserveDrawingBuffer: true,
+      // PT46 — MapLibre 5+ takes WebGL context options here, not top-level.
+      canvasContextAttributes: { preserveDrawingBuffer: true },
     });
     mapRef.current = map;
+
+    // PT50 — MapLibre 5+ destroys the style when the WebGL context is lost
+    // (a phone backgrounding the tab, a GPU reset) and rebuilds it from a
+    // snapshot taken at the moment of loss. In between, getSource() is
+    // undefined, so data pushed then was silently dropped and the overlays
+    // came back stale or empty (v3 kept the style alive). Re-push the data and
+    // layer visibility once the rebuilt style has loaded.
+    map.on('webglcontextrestored', () => {
+      map.once('style.load', () => setGlEpoch((n) => n + 1));
+    });
 
     map.addControl(
       new maplibregl.AttributionControl({ compact: true }),
@@ -303,10 +328,11 @@ export function MapView({
           // Mid-draw, a click is a vertex, not a request to zoom.
           if (draw.getMode() !== 'simple_select') return;
           const center = f.geometry.coordinates as [number, number];
-          (map.getSource(source) as maplibregl.GeoJSONSource).getClusterExpansionZoom(id, (err, zoom) => {
-            if (err || zoom == null) return;
-            map.easeTo({ center, zoom });
-          });
+          // PT46 — a Promise since MapLibre 4 (the callback form is gone).
+          (map.getSource(source) as maplibregl.GeoJSONSource)
+            .getClusterExpansionZoom(id)
+            .then((zoom) => map.easeTo({ center, zoom }))
+            .catch(() => {});
         });
         map.on('mouseenter', `${source}-cluster`, () => {
           map.getCanvas().style.cursor = 'pointer';
@@ -400,7 +426,7 @@ export function MapView({
       map.addControl(tools, 'top-left');
       map.addControl(compass, 'top-right');
       setSlots({ tools: tools.el, compass: compass.el });
-      map.on('draw.create', (e: { features: GeoJsonFeature[] }) => {
+      onDraw(map, 'draw.create', (e: { features: GeoJsonFeature[] }) => {
         const f = e.features[0];
         if (!f) return;
         setDrawingShape(null);
@@ -414,7 +440,7 @@ export function MapView({
       // Live measurement of the geometry currently being drawn (PT7). Fires
       // on every Draw re-render (vertex commit / mouse move while sizing).
       // Measures committed vertices only — consistent on desktop and touch.
-      map.on('draw.render', () => {
+      onDraw(map, 'draw.render', () => {
         const all = draw.getAll();
         const g = all.features[all.features.length - 1]?.geometry;
         if (!g) {
@@ -448,7 +474,7 @@ export function MapView({
 
       // Track whether a multi-point shape is in progress so we can show an
       // explicit Finish/Cancel banner (points complete on a single click).
-      map.on('draw.modechange', (e: { mode: string }) => {
+      onDraw(map, 'draw.modechange', (e: { mode: string }) => {
         setDrawingShape(
           e.mode === 'draw_line_string'
             ? 'line'
@@ -496,12 +522,13 @@ export function MapView({
     (map.getSource('saved-photos') as maplibregl.GeoJSONSource)?.setData(
       toSource(photos),
     );
-  }, [ready, paddocks, polyRuns, features, photos]);
+  }, [ready, paddocks, polyRuns, features, photos, glEpoch]);
 
   // Reflect LayerToggle visibility.
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !ready) return;
+    // PT50 — no style while a lost WebGL context is being restored; glEpoch re-runs this.
+    if (!map || !ready || !map.style) return;
     const vis = (on: boolean) => (on ? 'visible' : 'none');
     map.setLayoutProperty(
       'saved-paddocks-fill',
@@ -544,7 +571,7 @@ export function MapView({
       'visibility',
       vis(labels && visibleLayers.features),
     );
-  }, [ready, visibleLayers, labels]);
+  }, [ready, visibleLayers, labels, glEpoch]);
 
   // Swap the basemap provider in place (tileSize differs, so re-create the
   // source + layer) keeping it beneath the saved-feature layers and Draw.
@@ -552,7 +579,8 @@ export function MapView({
   // without it), and where its health is watched for the "unavailable" notice.
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !ready) return;
+    // PT50 — no style while a lost WebGL context is being restored; glEpoch re-runs this.
+    if (!map || !ready || !map.style) return;
     if (map.getLayer('satellite')) map.removeLayer('satellite');
     if (map.getSource('satellite')) map.removeSource('satellite');
 
@@ -580,7 +608,7 @@ export function MapView({
       map.off('sourcedataloading', onTile);
       map.off('sourcedata', onTile);
     };
-  }, [ready, basemap]);
+  }, [ready, basemap, glEpoch]);
 
   const finishDrawing = () => {
     // mapbox-gl-draw (and our CircleMode) finalise on Enter via onKeyUp, not

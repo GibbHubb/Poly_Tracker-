@@ -1,14 +1,4 @@
 {
   "_comment": "PT43 — high/critical advisories that scripts/audit-gate.mjs lets through, each read and judged. Every entry names its package directory ('scope': api or web), and needs a reason, a ticket and a review-by date ('until', YYYY-MM-DD); past that date the gate fails again. Remove an entry when the gate prints it as stale. Never add one without reading the advisory.",
-  "entries": [
-    {
-      "scope": "web",
-      "package": "maplibre-gl",
-      "ghsa": "GHSA-jrc7-96c5-q579",
-      "severity": "critical",
-      "reason": "XSS sanitizer bypass in DOM.sanitize(), used by Popup.setHTML. The app creates no MapLibre Popup and never passes HTML to MapLibre. The fix is v6.5+. PT46 tried 6.19.0: drawing and PDF export work, but v6 is ESM-only with no CSP build and its main chunk is 1,093 kB against the 700 kB budget (PT32), plus a separate 551 kB worker. Held at v3 until the budget is decided.",
-      "ticket": "PT46 (maplibre-gl 3 -> 6, blocked on the PT32 bundle budget)",
-      "until": "2027-02-28"
-    }
-  ]
+  "entries": []
 }

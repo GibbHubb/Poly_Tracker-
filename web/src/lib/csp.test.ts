@@ -104,8 +104,9 @@ describe('SPA Content-Security-Policy (PT43)', () => {
   });
 
   it('keeps MapLibre and the photo previews working: same-origin + blob: workers, data:/blob: images', () => {
-    // MapLibre's CSP build loads its worker from a same-origin file (PT32, MapView.tsx);
-    // blob: stays allowed for any build that falls back to a blob worker.
+    // MapLibre loads its worker from a same-origin file (PT32; PT50: the v6
+    // maplibre-gl-worker .mjs via setWorkerUrl in MapView.tsx); blob: stays
+    // allowed for any build that falls back to a blob worker.
     expect(sources('worker-src')).toEqual(expect.arrayContaining(["'self'", 'blob:']));
     // Photo thumbnails are object URLs (PhotoUpload.tsx); MapLibre and jsPDF use data: images.
     expect(sources('img-src')).toEqual(expect.arrayContaining(["'self'", 'data:', 'blob:']));

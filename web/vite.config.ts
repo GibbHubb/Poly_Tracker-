@@ -14,7 +14,9 @@ export default defineConfig({
         // PT16 — `pbf` added so the self-hosted glyph ranges are precached.
         // Without it the files ship but are only fetched on demand, which is
         // exactly the online-only behaviour PT16 exists to remove.
-        globPatterns: ['**/*.{js,css,html,svg,png,woff2,pbf}'],
+        // PT46 — `mjs`: MapLibre 6's worker is emitted as maplibre-gl-worker-*.mjs;
+        // without it the worker is not precached and the map cannot start offline.
+        globPatterns: ['**/*.{js,mjs,css,html,svg,png,woff2,pbf}'],
       },
       manifest: {
         name: 'Poly Tracker',
@@ -29,29 +31,24 @@ export default defineConfig({
       devOptions: { enabled: false },
     }),
   ],
-  resolve: {
-    alias: [
-      // PT32 — MapLibre's default build inlines its 338 kB web worker as a
-      // string inside the 763 kB main file, which the page must download and
-      // parse before the map can start. The CSP build ships the worker as a
-      // separate file (see `workerUrl` in MapView.tsx): the main file drops to
-      // 694 kB and the worker downloads in parallel. Same version, same API;
-      // TypeScript still resolves the bare specifier to the package's typings.
-      // Exact match only, so `maplibre-gl/dist/maplibre-gl.css` is untouched.
-      { find: /^maplibre-gl$/, replacement: 'maplibre-gl/dist/maplibre-gl-csp.js' },
-    ],
-  },
+  // PT46 — the PT32 alias to `maplibre-gl-csp.js` is gone: MapLibre 6 is
+  // ESM-only and ships no CSP/UMD build. Its worker is always a separate file
+  // now (maplibre-gl-worker.mjs, wired with setWorkerUrl in MapView.tsx).
   build: {
     // PT32 — vite's 500 kB warning is noise next to a hard budget. The real
     // gate is `npm run check:bundle` (scripts/check-bundle-budget.mjs), which
     // fails CI when any chunk is over 700 kB; this only matches the warning.
-    chunkSizeWarningLimit: 700,
+    // PT50 — 1,148: the largest named exception there (the maplibre chunk, 1,093
+    // kB on v6). Every other chunk is still held to 700 kB by check:bundle.
+    chunkSizeWarningLimit: 1148,
     rollupOptions: {
       output: {
         // PT32 — MapLibre and mapbox-gl-draw change only on a dependency bump,
         // so each gets a long-lived chunk of its own instead of riding inside
         // the map screen's chunk and being re-downloaded on every app release.
-        // (Two chunks, not one: together they are ~756 kB, over the budget.)
+        // (Two chunks, not one: draw is versioned separately from MapLibre.)
+        // PT50 — the chunk NAME 'maplibre' is load-bearing: check-bundle-budget.mjs
+        // gives that chunk its own budget, and fails if no chunk carries the name.
         manualChunks(id) {
           // Rollup's CommonJS interop helpers are shared by the entry (dexie,
           // zustand) and MapLibre. Left alone they land in the maplibre chunk

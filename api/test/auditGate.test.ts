@@ -100,7 +100,8 @@ describe('audit gate (PT43)', () => {
 
   it('the committed allowlist is well-formed: every entry has scope, package, GHSA, reason, ticket, a real date', () => {
     const file = JSON.parse(readFileSync(new URL('../../scripts/audit-allowlist.json', import.meta.url), 'utf8'));
-    expect(file.entries.length).toBeGreaterThan(0);
+    // PT50 — empty is valid (and the goal): maplibre-gl 6 cleared the last entry.
+    expect(Array.isArray(file.entries)).toBe(true);
     for (const e of file.entries) {
       expect(['api', 'web']).toContain(e.scope);
       expect(e.package).toMatch(/\S/);

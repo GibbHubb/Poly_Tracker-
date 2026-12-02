@@ -20,6 +20,7 @@ import { OfflineAreas } from './OfflineAreas';
 import { toSource } from '../lib/geo';
 import { CLUSTER_OPTIONS, IS_CLUSTER, NOT_CLUSTER } from '../lib/clusters';
 import { useAppStore } from '../lib/store';
+import { styleReady } from '../lib/styleReady';
 import { PHONE_QUERY } from '../hooks/useIsPhone';
 import { formatArea, formatLength } from '../lib/units';
 import turfLength from '@turf/length';
@@ -146,10 +147,18 @@ export function MapView({
     // (a phone backgrounding the tab, a GPU reset) and rebuilds it from a
     // snapshot taken at the moment of loss. In between, getSource() is
     // undefined, so data pushed then was silently dropped and the overlays
-    // came back stale or empty (v3 kept the style alive). Re-push the data and
-    // layer visibility once the rebuilt style has loaded.
+    // came back stale or empty (v3 kept the style alive). The effects below
+    // skip while styleReady() is false and re-run (data, layer visibility,
+    // basemap) once the rebuilt style has loaded. One pending listener at a
+    // time: a second loss before the first rebuild loads replaces it.
+    let onRebuiltStyle: (() => void) | null = null;
     map.on('webglcontextrestored', () => {
-      map.once('style.load', () => setGlEpoch((n) => n + 1));
+      if (onRebuiltStyle) map.off('style.load', onRebuiltStyle);
+      onRebuiltStyle = () => {
+        onRebuiltStyle = null;
+        setGlEpoch((n) => n + 1);
+      };
+      map.once('style.load', onRebuiltStyle);
     });
 
     map.addControl(
@@ -327,6 +336,8 @@ export function MapView({
           if (!f || id === undefined || f.geometry.type !== 'Point') return;
           // Mid-draw, a click is a vertex, not a request to zoom.
           if (draw.getMode() !== 'simple_select') return;
+          // PT50 — no source to ask while a lost WebGL context is rebuilt.
+          if (!styleReady(map)) return;
           const center = f.geometry.coordinates as [number, number];
           // PT46 — a Promise since MapLibre 4 (the callback form is gone).
           (map.getSource(source) as maplibregl.GeoJSONSource)
@@ -509,7 +520,8 @@ export function MapView({
   // Push collection data into the sources whenever it changes.
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !ready) return;
+    // PT50 — skip while a lost WebGL context is rebuilt; glEpoch re-runs this.
+    if (!map || !ready || !styleReady(map)) return;
     (map.getSource('saved-paddocks') as maplibregl.GeoJSONSource)?.setData(
       toSource(paddocks),
     );
@@ -527,8 +539,8 @@ export function MapView({
   // Reflect LayerToggle visibility.
   useEffect(() => {
     const map = mapRef.current;
-    // PT50 — no style while a lost WebGL context is being restored; glEpoch re-runs this.
-    if (!map || !ready || !map.style) return;
+    // PT50 — skip while a lost WebGL context is rebuilt; glEpoch re-runs this.
+    if (!map || !ready || !styleReady(map)) return;
     const vis = (on: boolean) => (on ? 'visible' : 'none');
     map.setLayoutProperty(
       'saved-paddocks-fill',
@@ -579,8 +591,8 @@ export function MapView({
   // without it), and where its health is watched for the "unavailable" notice.
   useEffect(() => {
     const map = mapRef.current;
-    // PT50 — no style while a lost WebGL context is being restored; glEpoch re-runs this.
-    if (!map || !ready || !map.style) return;
+    // PT50 — skip while a lost WebGL context is rebuilt; glEpoch re-runs this.
+    if (!map || !ready || !styleReady(map)) return;
     if (map.getLayer('satellite')) map.removeLayer('satellite');
     if (map.getSource('satellite')) map.removeSource('satellite');
 

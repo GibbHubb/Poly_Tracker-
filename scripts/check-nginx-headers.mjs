@@ -36,8 +36,19 @@ await expectHeaders('/farms/abc', spa); // SPA deep link, served by the index.ht
 await expectHeaders('/sw.js', { ...spa, ...sw });
 await expectHeaders('/api/health', {}, ['Content-Security-Policy', 'X-Frame-Options']);
 
+// PT50 — MapLibre 6's worker is an .mjs module script; under nosniff it only runs
+// if it is served with a JavaScript type (CI writes a stub assets/probe.mjs).
+{
+  const res = await fetch(base + '/assets/probe.mjs');
+  const type = res.headers.get('content-type') ?? '';
+  console.log(`/assets/probe.mjs → ${res.status} ${type}`);
+  if (res.status !== 200 || !/^(text|application)\/javascript/.test(type)) {
+    failures.push(`/assets/probe.mjs (${res.status}): Content-Type = ${JSON.stringify(type)}, want text/javascript`);
+  }
+}
+
 if (failures.length) {
   for (const f of failures) console.error(`  ✗ ${f}`);
   process.exit(1);
 }
-console.log(`✓ nginx sends vercel.json's ${Object.keys(spa).length} SPA headers on / and /farms/abc, plus no-cache on /sw.js, and none on /api/`);
+console.log(`✓ nginx sends vercel.json's ${Object.keys(spa).length} SPA headers on / and /farms/abc, plus no-cache on /sw.js, and none on /api/; .mjs is served as JavaScript`);

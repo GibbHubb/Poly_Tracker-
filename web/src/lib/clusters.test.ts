@@ -5,11 +5,15 @@ import { withClustersOff } from './clusters';
 function fakeMap(loadedAfterCalls = 1) {
   const calls: Array<{ id: string; opts: unknown }> = [];
   let checks = 0;
+  const onces: Array<{ type: string; cb: () => void }> = [];
   const map = {
+    style: { _loaded: true },
+    isStyleLoaded: () => true,
     getSource: (id: string) => ({ setClusterOptions: (opts: unknown) => calls.push({ id, opts }) }),
     isSourceLoaded: () => ++checks > loadedAfterCalls,
+    once: (type: string, cb: () => void) => onces.push({ type, cb }),
   } as unknown as MapLibreMap;
-  return { map, calls };
+  return { map, calls, onces };
 }
 
 // PT32 — the PDF export draws every marker, then the map clusters again.
@@ -42,5 +46,29 @@ describe('withClustersOff', () => {
     await assertion;
     expect(calls.at(-1)?.opts).toEqual({ cluster: true });
     vi.useRealTimers();
+  });
+
+  // PT50 — MapLibre 5+ drops the style on a lost WebGL context.
+  it('refuses, without toggling anything, while the style is gone or rebuilding', async () => {
+    for (const style of [null, { _loaded: false }]) {
+      const { map, calls } = fakeMap();
+      (map as unknown as { style: unknown }).style = style;
+      await expect(withClustersOff(map, async () => 'pdf')).rejects.toThrow(/recovering its graphics context/);
+      expect(calls).toEqual([]);
+    }
+  });
+
+  it('fails at once, and restores, when the context is lost mid-export', async () => {
+    const { map, calls, onces } = fakeMap(Number.POSITIVE_INFINITY);
+    const p = withClustersOff(map, async () => 'never');
+    (map as unknown as { style: unknown }).style = null;
+    await expect(p).rejects.toThrow(/recovering its graphics context/);
+    // Nothing to toggle while the style is gone...
+    expect(calls.map((c) => c.opts)).toEqual([{ cluster: false }, { cluster: false }]);
+    // ...clustering comes back on the rebuilt style (its snapshot had it off).
+    expect(onces.map((o) => o.type)).toEqual(['style.load']);
+    (map as unknown as { style: unknown }).style = { _loaded: true };
+    onces[0]?.cb();
+    expect(calls.slice(2).map((c) => c.opts)).toEqual([{ cluster: true }, { cluster: true }]);
   });
 });

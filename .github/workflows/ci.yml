@@ -83,6 +83,8 @@ jobs:
           mkdir -p /tmp/nginx-html
           echo '<!doctype html><title>stub</title>' > /tmp/nginx-html/index.html
           echo '// stub' > /tmp/nginx-html/sw.js
+          mkdir -p /tmp/nginx-html/assets
+          echo '// stub' > /tmp/nginx-html/assets/probe.mjs
           conf="$PWD/web/nginx.prod.conf:/etc/nginx/conf.d/default.conf:ro"
           docker run --rm --add-host api:127.0.0.1 -v "$conf" nginx:1.27-alpine nginx -t
           docker run -d --name nginx-pt48 --add-host api:127.0.0.1 -p 8088:80 \

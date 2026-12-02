@@ -5,6 +5,9 @@
 // must keep seeing every feature. The export draws individual markers, so it
 // switches clustering off for the capture and back on afterwards.
 import type { GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl';
+import { styleReady } from './styleReady';
+
+const RECOVERING = 'the map is recovering its graphics context — try again in a moment';
 
 /** Sources that cluster. Paddocks and poly runs are shapes and never do. */
 export const CLUSTERED_SOURCES = ['saved-features', 'saved-photos'] as const;
@@ -21,6 +24,9 @@ export const NOT_CLUSTER = ['!', ['has', 'point_count']] as const;
 
 /** Run `fn` (an export) with every point drawn individually, then restore. */
 export async function withClustersOff<T>(map: MapLibreMap, fn: () => Promise<T>): Promise<T> {
+  // PT50 — MapLibre 5+ has no (loaded) style while a lost WebGL context is
+  // rebuilt; fail with a message the export toast can show, before toggling.
+  if (!styleReady(map)) throw new Error(RECOVERING);
   const sources = CLUSTERED_SOURCES.map((id) => map.getSource(id) as GeoJSONSource | undefined).filter(
     (s): s is GeoJSONSource => !!s,
   );
@@ -38,7 +44,18 @@ export async function withClustersOff<T>(map: MapLibreMap, fn: () => Promise<T>)
     await waitForSources(map, CLUSTERED_SOURCES.filter((id) => map.getSource(id)));
     return await fn();
   } finally {
-    for (const s of sources) s.setClusterOptions({ cluster: true });
+    if (styleReady(map)) {
+      for (const s of sources) s.setClusterOptions({ cluster: true });
+    } else {
+      // PT50 — the context was lost mid-export. The rebuilt style comes from a
+      // snapshot taken with clustering OFF, so switch it back on the new
+      // sources once that style has loaded.
+      map.once('style.load', () => {
+        for (const id of CLUSTERED_SOURCES) {
+          (map.getSource(id) as GeoJSONSource | undefined)?.setClusterOptions({ cluster: true });
+        }
+      });
+    }
   }
 }
 
@@ -48,6 +65,8 @@ export function waitForSources(map: MapLibreMap, ids: readonly string[], ms = 20
     const done = () => ids.every((id) => map.isSourceLoaded(id));
     const started = Date.now();
     const tick = () => {
+      // PT50 — the context was lost mid-export: the sources are gone.
+      if (!map.style) return reject(new Error(RECOVERING));
       if (done()) return resolve();
       if (Date.now() - started > ms) {
         return reject(new Error('the map did not finish redrawing the points in time — try again'));

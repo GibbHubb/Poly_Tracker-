@@ -70,6 +70,12 @@ describe('self-hosted nginx security headers match vercel.json (PT48)', () => {
     expect(addHeaders(outsideLocations)).toEqual([]);
   });
 
+  // PT50 — MapLibre 6's worker is an .mjs module; nosniff refuses it as octet-stream.
+  it('serves .mjs as JavaScript, on top of (not instead of) the stock mime.types', () => {
+    expect(outsideLocations).toMatch(/^\s*include\s+\/etc\/nginx\/mime\.types\s*;/m);
+    expect(outsideLocations).toMatch(/types\s*\{[^}]*text\/javascript\s+mjs\s*;[^}]*\}/);
+  });
+
   it('no header value holds a double quote or a `$` that nginx would cut short or expand', () => {
     for (const v of [...Object.values(spaHeaders), ...Object.values(swHeaders)]) {
       expect(v).not.toMatch(/["$]/);

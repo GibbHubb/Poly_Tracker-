@@ -1,15 +1,44 @@
 # Poly Tracker
 
-Mobile-first, offline-capable GIS web app for tracking poly pipe runs, water
-troughs, turkey nests, bores, and paddock boundaries on cattle farms. Draw
-features on a satellite map; export high-resolution PDF maps for documentation.
+[![CI](https://github.com/GibbHubb/Poly_Tracker-/actions/workflows/ci.yml/badge.svg)](https://github.com/GibbHubb/Poly_Tracker-/actions/workflows/ci.yml)
 
-- **Production** runs on Vercel (SPA + the API as one serverless function) against Supabase:
-  **https://poly-tracker-ashy.vercel.app**. How it is deployed: **[DEPLOY.md](DEPLOY.md)**.
-- **Local development** runs the same code in Docker Compose (below).
-- Docs: [architecture](docs/technical/architecture.md) · [API](docs/technical/api.md) ·
-  [data model](docs/technical/data-model.md) · [vision](docs/product/vision.md) ·
-  [roadmap](docs/product/roadmap.md).
+Mobile-first, offline-capable GIS web app for tracking poly pipe runs, water troughs, turkey nests, bores and paddock
+boundaries on cattle farms. Draw on a satellite map in the paddock with no signal; export high-resolution PDF maps.
+
+**Live:** https://poly-tracker-ashy.vercel.app (Vercel, with the API as one serverless function, on Supabase PostGIS)
+
+![A demo farm: paddocks, poly runs and water points on Esri satellite imagery](docs/media/map.png)
+
+*Screenshot of a made-up demo farm.*
+
+**Stack:** React 18 · Vite · TypeScript · MapLibre GL · Workbox PWA · Dexie (IndexedDB) · Node 20 + Express · Zod ·
+PostgreSQL 16 + PostGIS · Supabase · Vercel
+
+**Tests:** 530 in CI: 286 web (Vitest) + 244 API.
+
+## What's interesting here
+
+- **Works offline, syncs later.** Edits made with no signal queue in IndexedDB and replay oldest-first on reconnect;
+  map tiles and API reads are cached by the service worker ([`web/src/lib/sync.ts`](web/src/lib/sync.ts),
+  [`sync.test.ts`](web/src/lib/sync.test.ts)).
+- **Optimistic concurrency.** Every row carries a version sent as `If-Match`; a stale write gets a 412 instead of
+  silently overwriting someone else ([`api/src/lib/concurrency.ts`](api/src/lib/concurrency.ts)).
+- **Field-level conflict merge.** When a queued edit conflicts, the user picks per field whether to keep their value
+  or the server's ([`web/src/lib/conflictMerge.ts`](web/src/lib/conflictMerge.ts),
+  [`conflictMerge.test.ts`](web/src/lib/conflictMerge.test.ts)).
+- **Client-side PDF export** of exactly what is on screen: an A3 landscape map with a grouped feature list
+  ([`web/src/lib/exportPdf.ts`](web/src/lib/exportPdf.ts), [`exportPdf.test.ts`](web/src/lib/exportPdf.test.ts)).
+- **One origin, no CORS.** The SPA and the Express API deploy as one Vercel project, so there is no API URL to get
+  wrong ([DEPLOY.md](DEPLOY.md)).
+- **Security headers tested in two places.** The CSP and friends in `vercel.json` and the self-hosted nginx config
+  must match, and a test fails when they drift ([`web/src/lib/nginxHeaders.test.ts`](web/src/lib/nginxHeaders.test.ts),
+  [`web/src/lib/csp.test.ts`](web/src/lib/csp.test.ts)).
+- **Point clustering** that keeps every feature in the sidebar counts and the PDF
+  ([`web/src/lib/clusters.ts`](web/src/lib/clusters.ts)).
+
+Docs: [architecture](docs/technical/architecture.md) · [API](docs/technical/api.md) ·
+[data model](docs/technical/data-model.md) · [vision](docs/product/vision.md) · [roadmap](docs/product/roadmap.md) ·
+[deploying](DEPLOY.md).
 
 ## Stack
 
@@ -25,7 +54,7 @@ features on a satellite map; export high-resolution PDF maps for documentation.
 ### Prerequisites
 
 - Docker Desktop / Docker Engine 24+ with Compose v2
-- A Mapbox access token (free tier is fine) — see below
+- A Mapbox access token (free tier is fine; see below). Esri imagery works without one.
 - ~1 GB free disk for the images
 
 ### Get a Mapbox token
@@ -46,7 +75,7 @@ cp .env.example .env
 | Var | Purpose | Default |
 |-----|---------|---------|
 | `DATABASE_URL` | Postgres DSN used by the API | `postgres://poly:poly@db:5432/poly_tracker` |
-| `MAPBOX_TOKEN` | Mapbox satellite tiles + PDF export | — (required) |
+| `MAPBOX_TOKEN` | Mapbox satellite tiles + PDF export | none (required for Mapbox) |
 | `API_PORT` | API listen port | `3001` |
 | `WEB_PORT` | Vite dev server port | `5173` |
 | `PHOTO_STORAGE_PATH` | Photo upload dir in the api container | `/data/photos` |
@@ -59,24 +88,24 @@ docker compose up --build
 
 Then open **<http://localhost:8080>** (nginx single-origin entrypoint).
 
-### Dev vs prod compose
-
-- **Dev** (above): `docker compose up --build` — Vite dev server with HMR
-  behind nginx, source bind-mounted.
-- **Prod**: `docker compose -f docker-compose.prod.yml up --build` — a
-  self-contained stack that serves the **built** PWA (the `web` image's
-  `prod` nginx stage) at <http://localhost:8080>, `/api` proxied, SPA
-  deep-link fallback, service worker active. Pass `MAPBOX_TOKEN` in the
-  environment to bake the Mapbox basemap (Esri works without it).
-
 - The web app shows an empty farm list with a **Create farm** button.
-- Create a farm, click it → a satellite map centred on Australia opens with
+- Create a farm, click it: a satellite map centred on Australia opens with
   the draw toolbar (point / line / polygon / trash) on the top-left.
 - Drawn polygons become paddocks, lines become poly runs, points become
   features. They persist via the API into PostGIS.
 
 Direct service ports (bypassing nginx) are also exposed: web `:5173`,
 api `:3001`, db `:5432`.
+
+### Dev vs prod compose
+
+- **Dev** (above): `docker compose up --build` runs the Vite dev server with HMR
+  behind nginx, source bind-mounted.
+- **Prod**: `docker compose -f docker-compose.prod.yml up --build` is a
+  self-contained stack that serves the **built** PWA (the `web` image's
+  `prod` nginx stage) at <http://localhost:8080>, `/api` proxied, SPA
+  deep-link fallback, service worker active. Pass `MAPBOX_TOKEN` in the
+  environment to bake the Mapbox basemap (Esri works without it).
 
 ### Dev workflow
 
@@ -89,11 +118,11 @@ api `:3001`, db `:5432`.
   ```
 - DB schema lives in `db/init/*.sql` and runs **only on first volume init**.
   After a schema change: `docker compose down -v && docker compose up --build`
-  (this wipes data — fine pre-production).
+  (this wipes data, fine pre-production).
 
 ### PDF export
 
-Fully client-side (jsPDF) — the **Export PDF** button captures the live
+Fully client-side (jsPDF): the **Export PDF** button captures the live
 MapLibre canvas exactly as shown (current centre/zoom/basemap + all rendered
 features) and builds an A3-landscape PDF with a header and a grouped feature
 list. Nothing is rendered on the server; the export always matches the on-screen view.
@@ -107,57 +136,11 @@ list. Nothing is rendered on the server; the export always matches the on-screen
 - An online/offline badge with the pending-mutation count is in the header;
   manual sync + queue controls live in **Settings**.
 
-## Self-hosting instead of Vercel
+## Self-hosting
 
-Production is Vercel + Supabase ([DEPLOY.md](DEPLOY.md)). To run the whole stack on your own
-machine instead, use `docker-compose.prod.yml` (above), persist the `db_data` and `photo_data`
-volumes, keep `PHOTO_BACKEND` unset (disk storage), and terminate TLS in front of nginx: the
-service worker and geolocation need a secure context off `localhost`.
-
-`web/nginx.prod.conf` sends the same security headers as Vercel (CSP, nosniff, `X-Frame-Options: DENY`,
-Referrer-Policy; PT48). Change them in `vercel.json` and in nginx together: `web/src/lib/nginxHeaders.test.ts`
-fails while they differ, and CI runs the real nginx image against `scripts/check-nginx-headers.mjs`. HSTS is not
-set here (Vercel adds it itself); set it where TLS terminates.
-
-### Public access (Cloudflare named tunnel)
-
-To expose a self-hosted stack on a **stable public URL** (survives restarts), use a Cloudflare
-*named* tunnel. Quick tunnels (`*.trycloudflare.com`) get a new random URL every launch and are
-not persisted.
-
-One-time setup (Cloudflare Zero Trust dashboard):
-
-1. Add a domain to your Cloudflare account.
-2. **Networks → Tunnels → Create a tunnel → Cloudflared.** Name it `poly-tracker`.
-3. **Public Hostname:** subdomain (e.g. `poly`) on your domain → Service
-   `HTTP` → `localhost:8080`.
-4. Copy the **connector token** and paste it into `.env` as
-   `CLOUDFLARE_TUNNEL_TOKEN=...`.
-
-Then, any time you want it online:
-
-```powershell
-./scripts/tunnel.ps1          # starts the prod stack + connects the named tunnel
-./scripts/tunnel.ps1 -NoStack # tunnel only (stack already up)
-```
-
-The app is then live at the hostname you configured (e.g.
-`https://poly.yourdomain.com`). `cloudflared` install:
-`winget install Cloudflare.cloudflared`.
-
-#### Quick tunnel (no domain, throwaway URL)
-
-If you don't have a domain on Cloudflare yet, use a **quick tunnel** — no
-account/token needed. It prints a random `*.trycloudflare.com` URL that lives
-only while the command runs and changes on every launch:
-
-```powershell
-./scripts/tunnel.ps1 -Quick
-```
-
-Good for a one-off field test or sharing a link for a few hours; not a
-permanent address. Upgrade to the named tunnel above once a domain is on
-Cloudflare.
+Production is Vercel + Supabase. Running the whole stack on your own machine, the matching nginx security headers,
+and exposing it through a Cloudflare tunnel are in
+[DEPLOY.md: Self-hosting instead of Vercel](DEPLOY.md#self-hosting-instead-of-vercel).
 
 ## Repo layout
 
